@@ -3,6 +3,7 @@
 # Downloads (playlist → one continuous mp3), tags it from Apple Music,
 # adds cover.jpg + artist.jpg, uploads to R2 (Navidrome) and triggers a rescan on backl.
 set -u
+{ # whole script in braces: bash parses it all up front, so editing this file mid-run can't break a running download
 
 URL="$1"
 ARTIST="${2:-}"
@@ -11,8 +12,10 @@ ROOT="$HOME/Music/mixed"
 REMOTE="r2:music/mixed"
 SERVER="backl"
 SERVER_MUSIC="/mnt/HC_Volume_34246576/music/mixed"
-TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR"' EXIT
+# Work dir per URL survives crashes: rerun the same command to resume (deleted after success)
+TMPDIR="$HOME/.cache/yt.sh/$(printf '%s' "$URL" | shasum | cut -c1-12)"
+[ -d "$TMPDIR" ] && echo "♻️  Resuming previous run ($TMPDIR)"
+mkdir -p "$TMPDIR"; rm -f "$TMPDIR/joined.mp3"
 
 # ---- Keep yt-dlp current (pip-installed; YouTube breaks old versions fast) ----
 YTPY="$(head -1 "$(command -v yt-dlp)" | sed 's/^#!//')"
@@ -129,15 +132,17 @@ bar() {  # reads "pct|idx|total|speed|eta" lines from yt-dlp, draws one updating
   echo
 }
 # Converter runs alongside the download: each finished track is turned into mp3 right away
-DONE="$TMPDIR/downloaded.txt"; : > "$DONE"
+DONE="$TMPDIR/downloaded.txt"; rm -f "$TMPDIR/convert_failed" "$TMPDIR"/*.mp3.tmp
+# leftovers from a crashed run: downloaded but not yet converted
+ls "$TMPDIR" | grep -E '^([0-9]+|NA)\.(webm|m4a|opus|ogg|aac|mp4)$' | sed "s|^|$TMPDIR/|" > "$DONE"
 convert_worker() {
   local n=0 f
   while :; do
     while [ "$(wc -l < "$DONE" | tr -d ' ')" -gt "$n" ]; do
       n=$((n + 1)); f="$(sed -n "${n}p" "$DONE")"
       [ "$f" = "__END__" ] && { wait; return; }
-      ( ffmpeg -nostdin -loglevel error -y -i "$f" -vn -c:a libmp3lame -q:a 0 "${f%.*}.mp3" \
-          && rm -f "$f" || touch "$TMPDIR/convert_failed" ) &
+      ( ffmpeg -nostdin -loglevel error -y -i "$f" -vn -c:a libmp3lame -q:a 0 -f mp3 "${f%.*}.mp3.tmp" \
+          && mv "${f%.*}.mp3.tmp" "${f%.*}.mp3" && rm -f "$f" || touch "$TMPDIR/convert_failed" ) &
     done
     sleep 0.3
   done
@@ -154,6 +159,7 @@ yt-dlp \
   --no-write-playlist-metafiles \
   -f bestaudio \
   --print-to-file after_move:filepath "$DONE" \
+  --download-archive "$TMPDIR/archive.txt" \
   -o "$TMPDIR/%(playlist_index)03d.%(ext)s" \
   "$URL" | bar
 DL_STATUS="${PIPESTATUS[0]}"
@@ -280,3 +286,7 @@ else
   [ -n "$SCAN_OUT" ] && echo "$SCAN_OUT"
   echo "⚠️  Rescan failed (auto-scan runs every 15m anyway)"
 fi
+
+rm -rf "$TMPDIR"
+exit
+}

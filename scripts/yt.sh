@@ -125,10 +125,25 @@ bar() {  # reads "pct|idx|total|speed|eta" lines from yt-dlp, draws one updating
     fill="$(printf '%*s' "$n" '' | tr ' ' '#')$(printf '%*s' $((30 - n)) '' | tr ' ' '-')"
     printf '\r\033[K⬇️  [%s/%s] [%s] %5s%%  %s  ETA %s' \
       "${idx/NA/1}" "${total/NA/1}" "$fill" "$pct" "$speed" "$eta"
-    [ "${p:-0}" -ge 100 ] && printf '  → converting to mp3…'
   done
   echo
 }
+# Converter runs alongside the download: each finished track is turned into mp3 right away
+DONE="$TMPDIR/downloaded.txt"; : > "$DONE"
+convert_worker() {
+  local n=0 f
+  while :; do
+    while [ "$(wc -l < "$DONE" | tr -d ' ')" -gt "$n" ]; do
+      n=$((n + 1)); f="$(sed -n "${n}p" "$DONE")"
+      [ "$f" = "__END__" ] && { wait; return; }
+      ( ffmpeg -nostdin -loglevel error -y -i "$f" -vn -c:a libmp3lame -q:a 0 "${f%.*}.mp3" \
+          && rm -f "$f" || touch "$TMPDIR/convert_failed" ) &
+    done
+    sleep 0.3
+  done
+}
+convert_worker & WORKER=$!
+
 yt-dlp \
   --quiet \
   --no-warnings \
@@ -138,13 +153,19 @@ yt-dlp \
   --write-info-json \
   --no-write-playlist-metafiles \
   -f bestaudio \
-  --extract-audio \
-  --audio-format mp3 \
-  --audio-quality 0 \
+  --print-to-file after_move:filepath "$DONE" \
   -o "$TMPDIR/%(playlist_index)03d.%(ext)s" \
   "$URL" | bar
-if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+DL_STATUS="${PIPESTATUS[0]}"
+echo "__END__" >> "$DONE"
+printf '🎛  finishing mp3 conversion…\n'
+wait "$WORKER"
+if [ "$DL_STATUS" -ne 0 ]; then
   echo "❌ Not every track could be downloaded — aborting"
+  exit 1
+fi
+if [ -e "$TMPDIR/convert_failed" ]; then
+  echo "❌ mp3 conversion failed — aborting"
   exit 1
 fi
 

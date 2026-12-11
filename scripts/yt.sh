@@ -135,7 +135,6 @@ yt-dlp \
   --progress \
   --newline \
   --progress-template "download:%(progress._percent_str)s|%(info.playlist_index)s|%(info.n_entries)s|%(progress._speed_str)s|%(progress._eta_str)s" \
-  --ignore-errors \
   --write-info-json \
   --no-write-playlist-metafiles \
   -f bestaudio \
@@ -144,6 +143,10 @@ yt-dlp \
   --audio-quality 0 \
   -o "$TMPDIR/%(playlist_index)03d.%(ext)s" \
   "$URL" | bar
+if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+  echo "❌ Not every track could be downloaded — aborting"
+  exit 1
+fi
 
 MP3_COUNT=$(ls "$TMPDIR"/*.mp3 2>/dev/null | wc -l | tr -d ' ')
 if [ "$MP3_COUNT" -eq 0 ]; then

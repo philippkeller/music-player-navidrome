@@ -14,6 +14,14 @@ SERVER_MUSIC="/mnt/HC_Volume_34246576/music/mixed"
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
 
+# ---- Keep yt-dlp current (pip-installed; YouTube breaks old versions fast) ----
+YTPY="$(head -1 "$(command -v yt-dlp)" | sed 's/^#!//')"
+OLD="$(yt-dlp --version 2>/dev/null)"
+"$YTPY" -m pip install -q -U --break-system-packages "yt-dlp[default]" 2>/dev/null \
+  || "$YTPY" -m pip install -q -U "yt-dlp[default]" || echo "⚠ yt-dlp update failed, continuing"
+NEW="$(yt-dlp --version 2>/dev/null)"
+[ "$OLD" != "$NEW" ] && echo "yt-dlp updated: $OLD → $NEW"
+
 uri() { jq -rn --arg s "$1" '$s|@uri'; }
 lc() { echo "$1" | tr '[:upper:]' '[:lower:]'; }
 
